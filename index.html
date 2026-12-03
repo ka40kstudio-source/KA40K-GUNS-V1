@@ -1810,7 +1810,7 @@ function loop(now){
 
 
 /* ================= KA40K online lobby (connection fix) ================= */
-const NET={ws:null,mode:'duel',queue:false,room:null,match:null,pending:null,connectTimer:null};
+const NET={ws:null,mode:'duel',queue:false,room:null,match:null,pending:null,connectTimer:null,startedMatchCode:null};
 const netStatus=t=>{const e=$('#netStatus');if(e)e.textContent=t};
 function netServerUrl(){
  const params=new URLSearchParams(location.search);
@@ -1837,7 +1837,7 @@ function netConnect(){
   if(m.type==='room_created'){NET.room=m.code;$('#netRoom').textContent='КОД: '+m.code;netStatus('Комната создана. Отправь код другу.')}
   if(m.type==='room_joined'){NET.room=m.code;$('#netRoom').textContent='КОМНАТА '+m.code;netStatus('Ты в комнате · игроков: '+m.players+'/'+m.needed)}
   if(m.type==='room_update'){netStatus('Комната '+m.code+' · игроков: '+m.players+'/'+m.needed)}
-  if(m.type==='match_found'){NET.queue=false;NET.match=m;$('#netCancel').disabled=true;netStatus('Матч найден! Игроков: '+m.players.length+'. Комната: '+m.code);$('#netRoom').textContent='МАТЧ '+m.code;console.log('KA40K match found',m)}
+  if(m.type==='match_found'){NET.queue=false;NET.match=m;$('#netCancel').disabled=true;$('#netRoom').textContent='МАТЧ '+m.code;netStatus('Матч найден! Игроков: '+m.players.length+'. Запускаем игру…');console.log('KA40K match found',m);if(NET.startedMatchCode!==m.code){NET.startedMatchCode=m.code;S.mode=m.mode==='2v2'?'2v2':'duel';save();try{begin()}catch(err){console.error('KA40K online start failed',err);netStatus('Матч найден, но игра не запустилась: '+(err&&err.message||err))}}}
   if(m.type==='peer_event'){window.dispatchEvent(new CustomEvent('ka40k-peer',{detail:m}))}
   if(m.type==='error')netStatus('Ошибка: '+m.message);
  };
