@@ -8,16 +8,44 @@ const PORT = Number(process.env.PORT || 3000);
 const HOST = '0.0.0.0';
 const MAX_MSG = 4096;
 const clients = new Set(), queues = { duel: [], '2v2': [] }, rooms = new Map();
+const DATA_DIR = process.env.DATA_DIR || __dirname;
+const CODE_FILE = path.join(__dirname, 'secret-codes', 'codes.json');
+const USAGE_FILE = path.join(DATA_DIR, 'secret-codes-usage.json');
+function readJson(file, fallback){ try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{return fallback;} }
+function writeJson(file, value){ fs.mkdirSync(path.dirname(file),{recursive:true}); fs.writeFileSync(file,JSON.stringify(value,null,2)); }
+function loadCodes(){ const d=readJson(CODE_FILE,{codes:[]}); return Array.isArray(d.codes)?d.codes:[]; }
 const server = http.createServer((req,res)=>{
-  const pathname = new URL(req.url, 'http://localhost').pathname;
-  if (pathname === '/health' || pathname === '/healthz') {res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});return res.end(JSON.stringify({ok:true,service:'ka40k-guns-online',websocket:'/ws',online:clients.size}));}
-  const p = pathname === '/' ? '/index.html' : pathname;
+  const sendJson=(status,obj)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Access-Control-Allow-Origin':'*'});res.end(JSON.stringify(obj));};
+  if(req.method==='GET' && req.url==='/health') return sendJson(200,{ok:true,service:'ka40k-guns-online',websocket:'/ws'});
+  if(req.method==='GET' && req.url==='/api/codes') {
+    const codes=loadCodes().map(x=>typeof x==='string'?{code:x,maxUses:null}:{code:x.code,maxUses:x.maxUses??null});
+    return sendJson(200,{codes});
+  }
+  if(req.method==='POST' && req.url==='/api/codes/redeem') {
+    let body=''; req.on('data',c=>{body+=c;if(body.length>2048)req.destroy();});
+    req.on('end',()=>{
+      let data;try{data=JSON.parse(body||'{}')}catch{return sendJson(400,{ok:false,message:'Некорректный запрос'});}
+      const code=String(data.code||'').trim().toUpperCase().slice(0,40);
+      if(!code)return sendJson(400,{ok:false,message:'Введи промокод'});
+      const entry=loadCodes().find(x=>(typeof x==='string'?x:x.code)?.toUpperCase()===code);
+      if(!entry)return sendJson(404,{ok:false,message:'Такого промокода нет'});
+      const cfg=typeof entry==='string'?{code:entry,maxUses:null,rewardMin:500,rewardMax:3000}:entry;
+      const usage=readJson(USAGE_FILE,{});
+      const used=Number(usage[code]||0), limit=cfg.maxUses===null||cfg.maxUses===undefined?null:Math.max(0,Number(cfg.maxUses)||0);
+      if(limit!==null && used>=limit)return sendJson(409,{ok:false,message:'Лимит активаций этого кода исчерпан'});
+      const min=Math.max(0,Number(cfg.rewardMin??500)||0), max=Math.max(min,Number(cfg.rewardMax??3000)||min);
+      const reward=min+Math.floor(Math.random()*(max-min+1));
+      usage[code]=used+1;try{writeJson(USAGE_FILE,usage)}catch(e){return sendJson(500,{ok:false,message:'Не удалось сохранить активацию на сервере'});}
+      return sendJson(200,{ok:true,reward,remaining:limit===null?null:Math.max(0,limit-usage[code])});
+    }); return;
+  }
+  const p = req.url === '/' ? '/index.html' : req.url.split('?')[0];
   const file = path.join(__dirname, p.replace(/^\/+/,''));
   if (!file.startsWith(__dirname) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {res.writeHead(404);return res.end('Not found');}
   const ext=path.extname(file);res.writeHead(200,{'Content-Type':ext==='.html'?'text/html; charset=utf-8':'application/octet-stream','Cache-Control':'no-store'});fs.createReadStream(file).pipe(res);
 });
 const wss = new WebSocketServer({noServer:true,maxPayload:MAX_MSG});
-server.on('upgrade',(req,socket,head)=>{let pathname='/';try{pathname=new URL(req.url,'http://localhost').pathname}catch{}if(pathname!=='/ws'){socket.destroy();return;}wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws,req));});
+server.on('upgrade',(req,socket,head)=>{if(req.url!=='/ws'){socket.destroy();return;}wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws,req));});
 const send=(ws,o)=>{if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(o));};
 const broadcast=(room,o)=>room.members.forEach(c=>send(c.ws,o));
 const cleanName=s=>String(s||'PLAYER').replace(/[<>\u0000-\u001f]/g,'').trim().slice(0,18)||'PLAYER';
